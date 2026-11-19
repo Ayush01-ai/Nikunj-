@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { Minus, Plus } from 'lucide-react';
-import { formatINR, getVariantPricing, variantStock } from '@/cms/lib/pricing';
+import { formatINR, getVariantPricing, sizesForColour, variantStock } from '@/cms/lib/pricing';
 import { hasSizeGuide, SIZE_GUIDE_PATH } from '@/frontend/lib/sizeGuide';
 import type { Product, ProductColor } from '@/types';
 
@@ -15,22 +15,26 @@ export function VariantSelector({
   product,
   value,
   onChange,
+  colour,
   size = 'md',
 }: {
   product: Product;
   value: string;
   onChange: (label: string) => void;
+  /** Selected colour — limits the sizes shown and prices them for that colour. */
+  colour?: string;
   size?: Size;
 }) {
-  if (!product.sizes?.length) return null;
+  const sizes = sizesForColour(product, colour || undefined);
+  if (!sizes.length) return null;
   return (
     <fieldset className="mb-5">
       <legend className="font-cinzel text-xs font-semibold tracking-widest uppercase text-deep mb-2">
         Size: <span className="text-gold-dark">{value}</span>
       </legend>
       <div className="flex flex-wrap gap-2" role="radiogroup">
-        {product.sizes.map((s) => {
-          const pricing = getVariantPricing(product, s.label);
+        {sizes.map((s) => {
+          const pricing = getVariantPricing(product, s.label, colour || undefined);
           const soldOut = variantStock(product, s) <= 0;
           const active = value === s.label;
           return (

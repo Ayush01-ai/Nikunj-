@@ -453,6 +453,13 @@ export const product = defineType({
                 }),
             }),
             defineField({ name: 'hex', title: 'Swatch Hex Code', type: 'string', description: 'Optional, for example #C62828.' }),
+            defineField({
+              name: 'sizes',
+              title: 'Sizes available in this colour',
+              type: 'array',
+              of: [{ type: 'string' }],
+              description: 'Variant options (exactly as typed under Variants) this colour comes in. Leave empty if it comes in every variant.',
+            }),
           ],
           preview: {
             select: { title: 'label', media: 'image', price: 'price' },

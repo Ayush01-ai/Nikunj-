@@ -74,12 +74,18 @@ function contentSecurityPolicy() {
         permanent: true,
       },
       // Old product URLs from before duplicate names/slugs were made unique (SEO cleanup).
+      // The five woolen poshak listings were merged into one product with a design picker.
       ...Object.entries({
-        'shringar-poshak-wollen1': 'yellow-white-woolen-poshak-for-laddu-gopal',
-        'shringar-poshak-wollen2': 'floral-woolen-poshak-magenta-blue-white',
-        'shringar-poshak-wollen3': 'red-white-woolen-poshak-for-laddu-gopal',
-        'shringar-poshak-wollen4': 'pom-pom-woolen-poshak-yellow-sea-green-white',
-        'shringar-poshak-wollen5': 'woolen-poshak-magenta-purple-blue-white',
+        'shringar-poshak-wollen1': 'woolen-poshak-for-laddu-gopal',
+        'shringar-poshak-wollen2': 'woolen-poshak-for-laddu-gopal',
+        'shringar-poshak-wollen3': 'woolen-poshak-for-laddu-gopal',
+        'shringar-poshak-wollen4': 'woolen-poshak-for-laddu-gopal',
+        'shringar-poshak-wollen5': 'woolen-poshak-for-laddu-gopal',
+        'yellow-white-woolen-poshak-for-laddu-gopal': 'woolen-poshak-for-laddu-gopal',
+        'floral-woolen-poshak-magenta-blue-white': 'woolen-poshak-for-laddu-gopal',
+        'red-white-woolen-poshak-for-laddu-gopal': 'woolen-poshak-for-laddu-gopal',
+        'pom-pom-woolen-poshak-yellow-sea-green-white': 'woolen-poshak-for-laddu-gopal',
+        'woolen-poshak-magenta-purple-blue-white': 'woolen-poshak-for-laddu-gopal',
         'shringar-poshak10': 'sea-green-festive-shringar-poshak-for-laddu-gopal',
         'shringar-poshak4': 'teal-blue-festive-shringar-poshak-for-laddu-gopal',
         'shringar-poshak1': 'pink-golden-festive-shringar-poshak-for-laddu-gopal',

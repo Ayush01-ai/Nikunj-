@@ -14,7 +14,7 @@ import type { Product } from '@/types';
 import { Button } from '@/frontend/components/ui/button';
 import { SacredPlaceholder } from '@/frontend/components/ui/SacredIcon';
 import { colourAtImage, colourImageIndex, getProductHref, productGallery, toCartItem } from '@/frontend/lib/product';
-import { defaultVariant, getVariantPricing } from '@/cms/lib/pricing';
+import { defaultVariant, getVariantPricing, sizeForColour } from '@/cms/lib/pricing';
 import { ColorSelector, PriceBlock, QuantitySelector, VariantSelector } from '@/frontend/components/products/ProductOptions';
 
 interface ProductQuickModalProps {
@@ -24,8 +24,8 @@ interface ProductQuickModalProps {
 
 export function ProductQuickModal({ product, onClose }: ProductQuickModalProps) {
   const router = useRouter();
-  const [selectedSize, setSelectedSize] = useState<string>(defaultVariant(product)?.label || '');
   const [selectedColor, setSelectedColor] = useState<string>(product.colors?.[0]?.label || '');
+  const [selectedSize, setSelectedSize] = useState<string>(defaultVariant(product, product.colors?.[0]?.label)?.label || '');
   const [quantity, setQuantity] = useState(1);
   const images = useMemo(() => productGallery(product), [product]);
   const [currentImg, setCurrentImgRaw] = useState(() => Math.max(0, colourImageIndex(images, product, product.colors?.[0]?.label)));
@@ -33,18 +33,25 @@ export function ProductQuickModal({ product, onClose }: ProductQuickModalProps) 
 
   const pricing = getVariantPricing(product, selectedSize || undefined, selectedColor || undefined);
 
+  // A colour may offer only some sizes, so switching colour can move the size too.
+  const applyColour = (label: string) => {
+    const size = sizeForColour(product, label, selectedSize);
+    setSelectedColor(label);
+    setSelectedSize(size);
+    setQuantity((q) => Math.max(1, Math.min(q, getVariantPricing(product, size || undefined, label).stock || 1)));
+  };
+
   const setCurrentImg = (next: number | ((p: number) => number)) => {
     const index = typeof next === 'function' ? next(currentImg) : next;
     setCurrentImgRaw(index);
     const colour = colourAtImage(images, product, index);
-    if (colour) setSelectedColor(colour);
+    if (colour) applyColour(colour);
   };
 
   const selectColour = (label: string) => {
-    setSelectedColor(label);
+    applyColour(label);
     const index = colourImageIndex(images, product, label);
     if (index >= 0) setCurrentImgRaw(index);
-    setQuantity((q) => Math.max(1, Math.min(q, getVariantPricing(product, selectedSize || undefined, label).stock || 1)));
   };
   const outOfStock = pricing.stock <= 0;
 
@@ -165,7 +172,7 @@ export function ProductQuickModal({ product, onClose }: ProductQuickModalProps) 
                 </p>
               )}
 
-              <VariantSelector product={product} value={selectedSize} onChange={selectSize} size="sm" />
+              <VariantSelector product={product} value={selectedSize} onChange={selectSize} colour={selectedColor} size="sm" />
               <ColorSelector colors={product.colors} value={selectedColor} onChange={selectColour} size="sm" />
 
               <div className="mb-6">

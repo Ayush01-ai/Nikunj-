@@ -85,7 +85,7 @@ const PRODUCT_CARD_FIELDS = groq`
   ),
   material,
   "sizes": sizes[defined(label)]{label, sku, "priceModifier": coalesce(priceModifier, 0), price, mrp, stock, weightGrams},
-  "colors": colors[defined(label)]{label, hex, price, mrp, "image": select(defined(image.asset) => image{${IMAGE_FIELDS}}, null)},
+  "colors": colors[defined(label)]{label, hex, price, mrp, sizes, "image": select(defined(image.asset) => image{${IMAGE_FIELDS}}, null)},
   careInstructions,
   returnPolicy,
   specifications,
@@ -477,6 +477,6 @@ export const SEARCH_INDEX_QUERY = groq`
     ),
     "image": coalesce(images[0].asset->url, mainImage.asset->url, galleryImages[0].asset->url),
     "sizes": sizes[defined(label)]{label, "priceModifier": coalesce(priceModifier, 0), price, mrp},
-    "colors": colors[defined(label)]{label, price, mrp}
+    "colors": colors[defined(label)]{label, price, mrp, sizes}
   }
 `;

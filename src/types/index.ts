@@ -88,6 +88,8 @@ export interface ProductColor {
   /** Optional selling price for this colour (overrides product / variant price). */
   price?: number;
   mrp?: number;
+  /** Variant labels offered in this colour; empty means every variant. */
+  sizes?: string[];
 }
 
 export interface ProductSpec {

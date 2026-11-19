@@ -47,7 +47,7 @@ interface VerifiedProduct {
   price: number;
   stock: number;
   sizes?: { label: string; priceModifier?: number; price?: number; mrp?: number; stock?: number }[];
-  colors?: { label: string; price?: number; mrp?: number }[];
+  colors?: { label: string; price?: number; mrp?: number; sizes?: string[] }[];
 }
 
 const clean = (v: unknown, max: number) =>
@@ -138,7 +138,7 @@ export async function POST(req: NextRequest) {
         "price": select(defined(salePrice) && salePrice > 0 && salePrice < price => salePrice, price),
         "stock": coalesce(stockQuantity, stock, 0),
         "sizes": sizes[defined(label)]{label, "priceModifier": coalesce(priceModifier, 0), price, mrp, stock},
-        "colors": colors[defined(label)]{label, price, mrp}
+        "colors": colors[defined(label)]{label, price, mrp, sizes}
       }`,
       { productIds }
     );
@@ -168,6 +168,12 @@ export async function POST(req: NextRequest) {
       }
       const colours = dbProduct.colors ?? [];
       const colour = item.selectedColor ? colours.find((c) => c.label === item.selectedColor) : undefined;
+      if (variant && colour?.sizes?.length && !colour.sizes.includes(variant.label)) {
+        return NextResponse.json(
+          { success: false, error: `"${dbProduct.name}" is not available in ${colour.label}, size ${variant.label}.` },
+          { status: 400 }
+        );
+      }
       const pricing = getVariantPricing(
         { price: dbProduct.price, stock: dbProduct.stock, sizes: variants as ProductSize[], colors: colours },
         variant?.label,

@@ -13,6 +13,7 @@ import {
   COD_MINIMUM_ORDER_VALUE,
   getVariantPricing,
   orderTotals,
+  sizesForColour,
 } from '@/cms/lib/pricing';
 import { useSiteSettings } from '@/frontend/providers/Providers';
 import { useAuthStore } from '@/frontend/store/authStore';
@@ -378,7 +379,7 @@ export default function CheckoutPage() {
                                   className="divine-input !py-2 !px-3 text-sm min-h-[40px] min-w-[140px]"
                                 >
                                   {!item.selectedSize && <option value="">Choose…</option>}
-                                  {item.options.map((o) => {
+                                  {sizesForColour({ sizes: item.options, colors: item.colors }, item.selectedColor).map((o) => {
                                     const opt = getVariantPricing(
                                       { price: item.basePrice ?? item.price, originalPrice: item.baseOriginalPrice, stock: item.productStock ?? item.stock, sizes: item.options, colors: item.colors },
                                       o.label,

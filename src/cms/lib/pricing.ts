@@ -64,10 +64,27 @@ export function getVariantPricing(product: PricedProduct, sizeLabel?: string, co
   };
 }
 
-/** First option that can actually be bought, so the page never opens on a sold-out variant. */
-export function defaultVariant(product: PricedProduct): ProductSize | undefined {
+/** Variants offered in a colour — a colour can limit its own sizes (e.g. one design only comes in 1–2). */
+export function sizesForColour(
+  product: { sizes?: ProductSize[]; colors?: Product['colors'] },
+  colorLabel?: string,
+): ProductSize[] {
   const sizes = product.sizes ?? [];
+  const allowed = colorLabel ? product.colors?.find((c) => c.label === colorLabel)?.sizes : undefined;
+  return allowed?.length ? sizes.filter((s) => allowed.includes(s.label)) : sizes;
+}
+
+/** First option that can actually be bought, so the page never opens on a sold-out variant. */
+export function defaultVariant(product: PricedProduct, colorLabel?: string): ProductSize | undefined {
+  const sizes = sizesForColour(product, colorLabel);
   return sizes.find((s) => variantStock(product, s) > 0) ?? sizes[0];
+}
+
+/** Keeps the current size when the colour offers it, otherwise moves to the colour's first buyable size. */
+export function sizeForColour(product: PricedProduct, colorLabel: string | undefined, currentSize: string): string {
+  const sizes = sizesForColour(product, colorLabel);
+  if (sizes.length === 0 || sizes.some((s) => s.label === currentSize)) return currentSize;
+  return defaultVariant(product, colorLabel)?.label ?? '';
 }
 
 /** Lowest price across all variants (for "From ₹X" on cards). */
@@ -76,9 +93,12 @@ export function lowestPricing(product: PricedProduct): VariantPricing & { hasRan
   const colours = product.colors ?? [];
   const colourPriced = colours.some((c) => typeof c.price === 'number' && c.price > 0);
   if (sizes.length === 0 && !colourPriced) return { ...getVariantPricing(product), hasRange: false };
-  const sizeLabels = sizes.length ? sizes.map((s) => s.label) : [undefined];
+  const labelsFor = (c?: string) => {
+    const allowed = sizesForColour(product, c);
+    return allowed.length ? allowed.map((s) => s.label) : [undefined];
+  };
   const colourLabels = colourPriced ? colours.map((c) => c.label) : [undefined];
-  const all = sizeLabels.flatMap((s) => colourLabels.map((c) => getVariantPricing(product, s, c)));
+  const all = colourLabels.flatMap((c) => labelsFor(c).map((s) => getVariantPricing(product, s, c)));
   const lowest = all.reduce((a, b) => (b.price < a.price ? b : a));
   return { ...lowest, hasRange: new Set(all.map((p) => p.price)).size > 1 };
 }
