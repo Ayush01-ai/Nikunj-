@@ -86,3 +86,17 @@ audit/
 /.agent/
 /.agents/
 /.gsd/
+/.gemini/
+/adapters/
+/GSD-STYLE.md
+/PROJECT_RULES.md
+/VERSION
+/model_capabilities.yaml
+/skills-lock.json
+/scripts/search_repo.*
+/scripts/setup_search.*
+/scripts/validate-*
+
+# Local debug scripts and screenshots
+/read-stock.mjs
+/session-*.png

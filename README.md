@@ -106,7 +106,6 @@ src/
 
 public/                 # Static images, icons, manifest
 scripts/                # Operator scripts (seed, import products, migrate taxonomy, sync orders)
-docs/                   # Product requirement documents
 ```
 
 ## Design System
