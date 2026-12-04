@@ -1,13 +1,17 @@
 // Custom Worker entry: OpenNext's generated worker handles every HTTP request, and this wrapper adds the
 // Cloudflare cron trigger that calls the order reconciliation endpoint (see "triggers" in wrangler.jsonc).
 import openNextWorker from '../.open-next/worker.js';
+import { isScannerPath, scannerNotFoundResponse } from './scanner-paths.mjs';
 
 export { DOQueueHandler, DOShardedTagCache, BucketCachePurge } from '../.open-next/worker.js';
 
 const RECONCILE_URL = 'https://nikunjsakhi.in/api/cron/reconcile-orders';
 
 export default {
-  fetch: openNextWorker.fetch,
+  fetch(request, env, ctx) {
+    if (isScannerPath(new URL(request.url).pathname)) return scannerNotFoundResponse();
+    return openNextWorker.fetch(request, env, ctx);
+  },
 
   async scheduled(_event, env, ctx) {
     if (!env.CRON_SECRET) {
