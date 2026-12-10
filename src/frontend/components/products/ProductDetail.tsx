@@ -13,7 +13,7 @@ import { useWishlistStore, useWishlistHydrated } from '@/frontend/store/wishlist
 import { Button } from '@/frontend/components/ui/button';
 import { SacredPlaceholder } from '@/frontend/components/ui/SacredIcon';
 import { colourAtImage, colourImageIndex, productGallery, toCartItem } from '@/frontend/lib/product';
-import { defaultVariant, getVariantPricing } from '@/cms/lib/pricing';
+import { defaultVariant, getVariantPricing, sizeForColour } from '@/cms/lib/pricing';
 import { track } from '@/frontend/lib/analytics';
 import { getWhatsAppHref } from '@/frontend/lib/whatsapp';
 import { ColorSelector, PriceBlock, QuantitySelector, VariantSelector } from '@/frontend/components/products/ProductOptions';
@@ -27,13 +27,13 @@ interface ProductDetailProps {
 export function ProductDetail({ product, settings }: ProductDetailProps) {
   const router = useRouter();
   const images = useMemo(() => productGallery(product), [product]);
-  const [selectedSize, setSelectedSize] = useState<string>(defaultVariant(product)?.label || '');
   const [selectedColor, setSelectedColor] = useState<string>(product.colors?.[0]?.label || '');
+  const [selectedSize, setSelectedSize] = useState<string>(defaultVariant(product, product.colors?.[0]?.label)?.label || '');
   const [currentImg, setCurrentImgRaw] = useState(() => Math.max(0, colourImageIndex(images, product, product.colors?.[0]?.label)));
   const [quantity, setQuantity] = useState(1);
   const [zoomed, setZoomed] = useState(false);
 
-  const { addItem, openCart } = useCartStore();
+  const { addItem, openCart, selectOnly } = useCartStore();
 
   useEffect(() => {
     track('product_view', { productId: product._id, productName: product.name });
@@ -44,19 +44,26 @@ export function ProductDetail({ product, settings }: ProductDetailProps) {
 
   const pricing = getVariantPricing(product, selectedSize || undefined, selectedColor || undefined);
 
+  // A colour may offer only some sizes, so switching colour can move the size too.
+  const applyColour = (label: string) => {
+    const size = sizeForColour(product, label, selectedSize);
+    setSelectedColor(label);
+    setSelectedSize(size);
+    setQuantity((q) => Math.max(1, Math.min(q, getVariantPricing(product, size || undefined, label).stock || 1)));
+  };
+
   // Browsing to a colour's photo selects that colour (and its price).
   const setCurrentImg = (next: number | ((p: number) => number)) => {
     const index = typeof next === 'function' ? next(currentImg) : next;
     setCurrentImgRaw(index);
     const colour = colourAtImage(images, product, index);
-    if (colour) setSelectedColor(colour);
+    if (colour) applyColour(colour);
   };
 
   const selectColour = (label: string) => {
-    setSelectedColor(label);
+    applyColour(label);
     const index = colourImageIndex(images, product, label);
     if (index >= 0) setCurrentImgRaw(index);
-    setQuantity((q) => Math.max(1, Math.min(q, getVariantPricing(product, selectedSize || undefined, label).stock || 1)));
   };
   const { discount } = pricing;
   const outOfStock = pricing.stock <= 0;
@@ -67,9 +74,10 @@ export function ProductDetail({ product, settings }: ProductDetailProps) {
   };
 
   const addToCart = useCallback(() => {
-    if (outOfStock) return false;
-    addItem(toCartItem(product, { size: selectedSize, color: selectedColor, quantity }));
-    return true;
+    if (outOfStock) return null;
+    const item = toCartItem(product, { size: selectedSize, color: selectedColor, quantity });
+    addItem(item);
+    return item.id;
   }, [product, selectedSize, selectedColor, quantity, addItem, outOfStock]);
 
   const handleAddToCart = () => {
@@ -79,7 +87,9 @@ export function ProductDetail({ product, settings }: ProductDetailProps) {
   };
 
   const handleBuyNow = () => {
-    if (!addToCart()) return;
+    const itemId = addToCart();
+    if (!itemId) return;
+    selectOnly(itemId);
     router.push('/checkout');
   };
 
@@ -218,7 +228,7 @@ export function ProductDetail({ product, settings }: ProductDetailProps) {
             </p>
           )}
 
-          <VariantSelector product={product} value={selectedSize} onChange={selectSize} />
+          <VariantSelector product={product} value={selectedSize} onChange={selectSize} colour={selectedColor} />
           <ColorSelector colors={product.colors} value={selectedColor} onChange={selectColour} />
 
           {/* Quantity */}

@@ -3,7 +3,7 @@ import { persist, createJSONStorage } from 'zustand/middleware';
 import { immer } from 'zustand/middleware/immer';
 import type { CartItem } from '@/types';
 import { cartItemId } from '@/frontend/lib/product';
-import { getVariantPricing } from '@/cms/lib/pricing';
+import { getVariantPricing, sizeForColour } from '@/cms/lib/pricing';
 import { track } from '@/frontend/lib/analytics';
 
 interface CartState {
@@ -23,6 +23,7 @@ interface CartState {
   openCart: () => void;
   closeCart: () => void;
   toggleSelected: (id: string) => void;
+  selectOnly: (id: string) => void;
   selectAll: () => void;
   deselectAll: () => void;
   isSelected: (id: string) => boolean;
@@ -89,8 +90,12 @@ export const useCartStore = create<CartState>()(
           const index = state.items.findIndex((i) => i.id === id);
           if (index < 0) return;
           const item = state.items[index];
-          const size = 'size' in changes ? changes.size : item.selectedSize;
           const color = 'color' in changes ? changes.color : item.selectedColor;
+          // A colour can offer only some sizes; keep the choice valid when the colour changes.
+          const requested = 'size' in changes ? changes.size : item.selectedSize;
+          const size = 'color' in changes
+            ? sizeForColour({ price: item.price, stock: item.productStock ?? item.stock, sizes: item.options, colors: item.colors }, color || undefined, requested ?? '') || undefined
+            : requested;
           const variant = item.options?.find((o) => o.label === size);
           const productStock = item.productStock ?? item.stock;
           const previous = item.options?.find((o) => o.label === item.selectedSize);
@@ -143,6 +148,13 @@ export const useCartStore = create<CartState>()(
           } else {
             state.deselectedIds.push(id);
           }
+        });
+      },
+
+      selectOnly: (id) => {
+        set((state) => {
+          if (!state.items.some((item) => item.id === id)) return;
+          state.deselectedIds = state.items.filter((item) => item.id !== id).map((item) => item.id);
         });
       },
 

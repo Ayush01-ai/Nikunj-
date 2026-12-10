@@ -1,7 +1,7 @@
 'use client';
 
 import Script from 'next/script';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
 import { GuestOtpGate } from '@/frontend/components/orders/GuestOtpGate';
 
@@ -12,6 +12,8 @@ interface CashfreeCheckoutProps {
   initialGuestProof?: string;
   onComplete: () => void;
   onCancel?: () => void;
+  autoStart?: boolean;
+  onDismiss?: () => void;
 }
 
 interface CashfreeInstance {
@@ -31,6 +33,8 @@ export function CashfreeCheckout({
   initialGuestProof,
   onComplete,
   onCancel,
+  autoStart = true,
+  onDismiss,
 }: CashfreeCheckoutProps) {
   const [scriptReady, setScriptReady] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -58,7 +62,7 @@ export function CashfreeCheckout({
       const cashfree = window.Cashfree({ mode: environment });
       await cashfree.checkout({
         paymentSessionId: createResult.data.paymentSessionId,
-        redirectTarget: '_self',
+        redirectTarget: '_modal',
       });
 
       const verifyResponse = await fetch('/api/payment/cashfree/verify', {
@@ -73,15 +77,27 @@ export function CashfreeCheckout({
         onComplete();
       } else if (verifyResponse.status === 402) {
         toast.error(verifyResult.error || 'Payment was not completed. You can try again.');
+        onDismiss?.();
       } else {
         throw new Error(verifyResult.error || 'Could not verify the payment.');
       }
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Secure checkout failed. Please try again.');
+      onDismiss?.();
     } finally {
       setBusy(false);
     }
   };
+
+  const autoStarted = useRef(false);
+  const canStart = scriptReady && (!isGuest || Boolean(guestProof));
+  useEffect(() => {
+    if (autoStart && canStart && !autoStarted.current) {
+      autoStarted.current = true;
+      void startPayment();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canStart]);
 
   return (
     <>
@@ -93,7 +109,9 @@ export function CashfreeCheckout({
       />
       <div className="space-y-4">
         <p className="text-sm text-[var(--text-mid)]">
-          Your order is saved. Complete your secure Cashfree payment to confirm it.
+          {autoStart
+            ? 'Opening secure payment… If it does not open, use the button below.'
+            : 'Your payment has not been completed. Pay now to confirm your order.'}
         </p>
         {isGuest && !guestProof && (
           <GuestOtpGate
@@ -105,7 +123,7 @@ export function CashfreeCheckout({
         )}
         <div className="flex flex-col gap-3 sm:flex-row">
           <button type="button" onClick={startPayment} disabled={!scriptReady || busy || (isGuest && !guestProof)} className="btn-gold flex-1 disabled:opacity-60">
-            {busy ? 'Connecting to Cashfree…' : scriptReady ? 'Pay securely with Cashfree' : 'Loading secure checkout…'}
+            {busy ? 'Connecting to Cashfree…' : scriptReady ? 'Pay now' : 'Loading secure checkout…'}
           </button>
           {onCancel && (
             <button type="button" onClick={onCancel} disabled={busy} className="btn-outline-gold flex-1 disabled:opacity-60">

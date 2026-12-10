@@ -14,7 +14,12 @@ import { redactOrderForCustomer, trackingView } from '@/backend/lib/orderView';
 import { deliveryView, ensureDeliveryCode, OUT_FOR_DELIVERY } from '@/backend/lib/delivery';
 import { refundBreakdown } from '@/cms/lib/refunds';
 import { heldQuantities, holdKey, StockLockUnavailableError, withStockLock } from '@/backend/lib/stockHold';
-import { deliveryPolicy, getVariantPricing, orderTotals } from '@/cms/lib/pricing';
+import {
+  COD_MINIMUM_ORDER_VALUE,
+  deliveryPolicy,
+  getVariantPricing,
+  orderTotals,
+} from '@/cms/lib/pricing';
 import type { Coupon, ProductSize, SiteSettings } from '@/types';
 import { clientIp, createRateLimiter } from '@/backend/lib/rateLimit';
 import { createGuestPaymentProof } from '@/backend/lib/guestPaymentProof';
@@ -42,7 +47,7 @@ interface VerifiedProduct {
   price: number;
   stock: number;
   sizes?: { label: string; priceModifier?: number; price?: number; mrp?: number; stock?: number }[];
-  colors?: { label: string; price?: number; mrp?: number }[];
+  colors?: { label: string; price?: number; mrp?: number; sizes?: string[] }[];
 }
 
 const clean = (v: unknown, max: number) =>
@@ -133,7 +138,7 @@ export async function POST(req: NextRequest) {
         "price": select(defined(salePrice) && salePrice > 0 && salePrice < price => salePrice, price),
         "stock": coalesce(stockQuantity, stock, 0),
         "sizes": sizes[defined(label)]{label, "priceModifier": coalesce(priceModifier, 0), price, mrp, stock},
-        "colors": colors[defined(label)]{label, price, mrp}
+        "colors": colors[defined(label)]{label, price, mrp, sizes}
       }`,
       { productIds }
     );
@@ -163,6 +168,12 @@ export async function POST(req: NextRequest) {
       }
       const colours = dbProduct.colors ?? [];
       const colour = item.selectedColor ? colours.find((c) => c.label === item.selectedColor) : undefined;
+      if (variant && colour?.sizes?.length && !colour.sizes.includes(variant.label)) {
+        return NextResponse.json(
+          { success: false, error: `"${dbProduct.name}" is not available in ${colour.label}, size ${variant.label}.` },
+          { status: 400 }
+        );
+      }
       const pricing = getVariantPricing(
         { price: dbProduct.price, stock: dbProduct.stock, sizes: variants as ProductSize[], colors: colours },
         variant?.label,
@@ -191,6 +202,16 @@ export async function POST(req: NextRequest) {
         selectedSize: clean(item.selectedSize, 50),
         selectedColor: clean(item.selectedColor, 50),
       });
+    }
+
+    if (paymentMethod === 'cod' && calculatedSubtotal < COD_MINIMUM_ORDER_VALUE) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: `Cash on Delivery is available for orders of ₹${COD_MINIMUM_ORDER_VALUE} or more. Please choose prepaid payment.`,
+        },
+        { status: 400 },
+      );
     }
 
     // Delivery fee and coupons decide the amount charged, so read them uncached (never a stale CDN copy).
@@ -229,7 +250,12 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    const totals = orderTotals(calculatedSubtotal, calculatedDiscount, settings);
+    const totals = orderTotals(
+      calculatedSubtotal,
+      calculatedDiscount,
+      settings,
+      paymentMethod === 'cod' || paymentMethod === 'online' ? paymentMethod : undefined,
+    );
     const calculatedDeliveryCharge = totals.deliveryCharge;
     const calculatedTotal = totals.total;
 
@@ -247,6 +273,8 @@ export async function POST(req: NextRequest) {
               subtotal: totals.subtotal,
               deliveryCharge: totals.deliveryCharge,
               discount: totals.discount,
+              couponDiscount: totals.couponDiscount,
+              prepaidDiscount: totals.prepaidDiscount,
               total: totals.total,
               freeDeliveryThreshold: totals.freeDeliveryThreshold,
               deliveryChargeSetting: deliveryPolicy(settings).deliveryCharge,

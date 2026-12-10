@@ -4,10 +4,17 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Image from 'next/image';
 import Link from 'next/link';
+import Script from 'next/script';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Minus, Plus, Trash2, Tag, ShieldCheck, Truck, Banknote, Smartphone } from 'lucide-react';
 import { useCartStore } from '@/frontend/store/cartStore';
-import { getVariantPricing, orderTotals } from '@/cms/lib/pricing';
+import {
+  COD_DELIVERY_CHARGE,
+  COD_MINIMUM_ORDER_VALUE,
+  getVariantPricing,
+  orderTotals,
+  sizesForColour,
+} from '@/cms/lib/pricing';
 import { useSiteSettings } from '@/frontend/providers/Providers';
 import { useAuthStore } from '@/frontend/store/authStore';
 import { fetchWithRetry } from '@/frontend/lib/fetchRetry';
@@ -23,6 +30,11 @@ import { CashfreeCheckout } from './CashfreeCheckout';
 const STEPS = ['Cart', 'Address', 'Payment'] as const;
 type Step = typeof STEPS[number];
 
+const PAYMENT_METHODS = [
+  { id: 'cod', label: 'Cash on Delivery', icon: Banknote },
+  { id: 'online', label: 'Pay Online / Prepaid (UPI, Cards, Net Banking)', icon: Smartphone },
+] as const;
+
 interface Address {
   fullName: string;
   phone: string;
@@ -35,7 +47,7 @@ interface Address {
 
 export default function CheckoutPage() {
   const router = useRouter();
-  const { items, updateQuantity, updateItemOptions, removeItem, removeItems, clearCart, selectedItems, selectedSubtotal } = useCartStore();
+  const { items, updateQuantity, updateItemOptions, removeItem, removeItems, clearCart, selectedItems, selectedSubtotal, isSelected, toggleSelected } = useCartStore();
   const { user } = useAuthStore();
 
   const [step, setStep] = useState<Step>('Cart');
@@ -47,14 +59,17 @@ export default function CheckoutPage() {
     phone: user?.phone || '',
     line1: '', city: '', state: '', pincode: '',
   });
-  const [paymentMethod, setPaymentMethod] = useState<'cod' | 'online'>('cod');
+  const [selectedPaymentMethod, setSelectedPaymentMethod] = useState<'cod' | 'online'>('online');
   const [placing, setPlacing] = useState(false);
-  const [pendingPayment, setPendingPayment] = useState<{ orderId: string; guestProof?: string } | null>(null);
+  const [pendingPayment, setPendingPayment] = useState<{ orderId: string; guestProof?: string; signature: string } | null>(null);
+
+  const placingRef = useRef(false);
 
   // Checkout only ever acts on the items the customer selected in the cart/sidebar — any
   // items left deselected stay in the cart untouched (see cartStore's deselectedIds).
   const checkoutItems = selectedItems();
   const sub = selectedSubtotal();
+  const paymentMethod = sub < COD_MINIMUM_ORDER_VALUE ? 'online' : selectedPaymentMethod;
 
   // Removes only the items that were actually purchased, leaving any deselected items
   // behind in the cart. Falls back to a full clear when every item was selected.
@@ -64,17 +79,25 @@ export default function CheckoutPage() {
   };
   const { settings } = useSiteSettings();
   // Set when the server's pricing differed from what was shown; its figures replace ours until the cart changes.
-  const [serverPricing, setServerPricing] = useState<{ subtotal: number; deliveryCharge: number; discount: number; total: number } | null>(null);
-  const shownTotals = orderTotals(sub, couponData?.discountAmount || 0, settings);
+  const [serverPricing, setServerPricing] = useState<{
+    subtotal: number;
+    deliveryCharge: number;
+    discount: number;
+    couponDiscount: number;
+    prepaidDiscount: number;
+    total: number;
+  } | null>(null);
+  const shownTotals = orderTotals(sub, couponData?.discountAmount || 0, settings, paymentMethod);
   const FREE_DELIVERY_THRESHOLD = shownTotals.freeDeliveryThreshold;
   const summarySub = serverPricing?.subtotal ?? sub;
   const delivery = serverPricing?.deliveryCharge ?? shownTotals.deliveryCharge;
-  const discount = serverPricing?.discount ?? shownTotals.discount;
+  const couponDiscount = serverPricing?.couponDiscount ?? shownTotals.couponDiscount;
+  const prepaidDiscount = serverPricing?.prepaidDiscount ?? shownTotals.prepaidDiscount;
   const total = serverPricing?.total ?? shownTotals.total;
 
   useEffect(() => {
     setServerPricing(null);
-  }, [sub, couponData]);
+  }, [sub, couponData, paymentMethod]);
 
   // The checkout page is a static asset, so placing the order may be the first request to reach a
   // cold Worker. A cheap, retried GET while the shopper fills the form warms it up first.
@@ -139,7 +162,46 @@ export default function CheckoutPage() {
     }
   };
 
-  const placeOrder = async () => {
+  const couponSection = (
+    <div className="p-4 bg-white border border-[var(--border)]">
+      <p className="font-cinzel text-[10px] tracking-widest uppercase text-[var(--text-mid)] mb-2 flex items-center gap-2">
+        <Tag size={12} /> Have a coupon?
+      </p>
+      <div className="flex gap-2">
+        <input
+          value={couponInput}
+          onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
+          className="divine-input flex-1 text-sm"
+          placeholder="Enter coupon code"
+          aria-label="Coupon code"
+          maxLength={20}
+        />
+        <button onClick={validateCoupon} disabled={validatingCoupon} className="btn-outline-gold px-4 text-xs disabled:opacity-50">
+          {validatingCoupon ? '...' : 'Apply'}
+        </button>
+      </div>
+      {couponData && (
+        <p className="text-green-600 text-[11px] mt-2 font-lato">✓ {couponData.code}: {couponData.message}</p>
+      )}
+    </div>
+  );
+
+  const orderSignature = JSON.stringify([
+    checkoutItems.map((item: CartItem) => [item.productId, item.quantity, item.selectedSize, item.selectedColor]),
+    address,
+    couponData?.code ?? '',
+  ]);
+
+  const placeOrder = async (method: 'cod' | 'online') => {
+    if (method === 'cod' && sub < COD_MINIMUM_ORDER_VALUE) {
+      toast.error(`Cash on Delivery is available for orders of ₹${COD_MINIMUM_ORDER_VALUE} or more. Please choose prepaid payment.`);
+      return;
+    }
+    if (placingRef.current) return;
+    placingRef.current = true;
+    const paymentMethod = method;
+    const expectedTotal = orderTotals(sub, couponData?.discountAmount || 0, settings, method).total;
+
     setPlacing(true);
     try {
       const orderPayload = {
@@ -154,7 +216,7 @@ export default function CheckoutPage() {
         shippingAddress: address,
         couponCode: couponData?.code,
         paymentMethod,
-        expectedTotal: total,
+        expectedTotal,
       };
 
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -175,17 +237,39 @@ export default function CheckoutPage() {
         router.push(`/confirmation?orderId=${encodeURIComponent(json.orderId)}`);
         setPlacing(false);
       } else {
-        clearSelectedFromCart();
-        setPendingPayment({ orderId: json.orderId, guestProof: json.guestProof });
+        setPendingPayment({ orderId: json.orderId, guestProof: json.guestProof, signature: orderSignature });
         setPlacing(false);
+        // Guests who still need phone verification get the visible payment step instead.
+        if (!user && !json.guestProof) setStep('Payment');
       }
     } catch (err: unknown) {
       toast.error(err instanceof Error ? err.message : 'Failed to place order');
       setPlacing(false);
+    } finally {
+      placingRef.current = false;
     }
   };
 
-  if ((items.length === 0 || checkoutItems.length === 0) && step === 'Cart') {
+  // Online payment is the primary path: entering the Payment step creates the order and
+  // opens Cashfree straight away. A changed cart/address/coupon invalidates the pending order.
+  useEffect(() => {
+    if (pendingPayment && pendingPayment.signature !== orderSignature) setPendingPayment(null);
+  }, [orderSignature, pendingPayment]);
+
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
+
+  if (!mounted) {
+    return (
+      <>
+        <Navbar settings={null} />
+        <div className="min-h-screen bg-cream" aria-busy="true" />
+        <Footer settings={null} />
+      </>
+    );
+  }
+
+  if (items.length === 0 && step === 'Cart') {
     return (
       <>
         <Navbar settings={null} />
@@ -204,6 +288,7 @@ export default function CheckoutPage() {
 
   return (
     <>
+      <Script src="https://sdk.cashfree.com/js/v3/cashfree.js" strategy="afterInteractive" />
       <Navbar settings={null} />
       <div className="min-h-screen bg-cream">
       <div className="max-w-6xl mx-auto px-4 py-8">
@@ -242,11 +327,19 @@ export default function CheckoutPage() {
                 <motion.div key="cart" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
                   <h2 className="font-cinzel text-base font-semibold text-deep mb-4">Your Items</h2>
                   <ul className="space-y-3" aria-label="Items in your cart">
-                    {checkoutItems.map((item: CartItem) => {
+                    {items.map((item: CartItem) => {
                       const href = item.href || `/products/${encodeURIComponent(item.slug)}`;
                       const meta = [item.category, item.productType, item.deity].filter(Boolean).join(' › ');
+                      const selected = isSelected(item.id);
                       return (
-                      <li key={item.id} className="bg-white border border-[var(--border)] p-4 flex gap-4 focus-within:border-gold-dark">
+                      <li key={item.id} className={`bg-white border border-[var(--border)] p-4 flex gap-3 focus-within:border-gold-dark ${selected ? '' : 'opacity-60'}`}>
+                        <input
+                          type="checkbox"
+                          checked={selected}
+                          onChange={() => toggleSelected(item.id)}
+                          aria-label={`Include ${item.name} in this order`}
+                          className="mt-1 h-5 w-5 flex-shrink-0 accent-[#B8860B] cursor-pointer"
+                        />
                         {/* Image */}
                         <Link prefetch={false}
                           href={href}
@@ -286,7 +379,7 @@ export default function CheckoutPage() {
                                   className="divine-input !py-2 !px-3 text-sm min-h-[40px] min-w-[140px]"
                                 >
                                   {!item.selectedSize && <option value="">Choose…</option>}
-                                  {item.options.map((o) => {
+                                  {sizesForColour({ sizes: item.options, colors: item.colors }, item.selectedColor).map((o) => {
                                     const opt = getVariantPricing(
                                       { price: item.basePrice ?? item.price, originalPrice: item.baseOriginalPrice, stock: item.productStock ?? item.stock, sizes: item.options, colors: item.colors },
                                       o.label,
@@ -358,30 +451,14 @@ export default function CheckoutPage() {
                   </ul>
 
                   {/* Coupon */}
-                  <div className="mt-5 p-4 bg-white border border-[var(--border)]">
-                    <p className="font-cinzel text-[10px] tracking-widest uppercase text-[var(--text-mid)] mb-2 flex items-center gap-2">
-                      <Tag size={12} /> Have a coupon?
-                    </p>
-                    <div className="flex gap-2">
-                      <input
-                        value={couponInput}
-                        onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
-                        className="divine-input flex-1 text-sm"
-                        placeholder="Enter coupon code"
-                        aria-label="Coupon code"
-                        maxLength={20}
-                      />
-                      <button onClick={validateCoupon} disabled={validatingCoupon} className="btn-outline-gold px-4 text-xs disabled:opacity-50">
-                        {validatingCoupon ? '...' : 'Apply'}
-                      </button>
-                    </div>
-                    {couponData && (
-                      <p className="text-green-600 text-[11px] mt-2 font-lato">✓ {couponData.message}</p>
-                    )}
-                  </div>
+                  <div className="mt-5">{couponSection}</div>
 
                   <button
                     onClick={() => {
+                      if (checkoutItems.length === 0) {
+                        toast.error('Select at least one item to continue');
+                        return;
+                      }
                       const missing = checkoutItems.find(
                         (i) => (i.options?.length && !i.selectedSize) || (i.colors?.length && !i.selectedColor),
                       );
@@ -477,76 +554,97 @@ export default function CheckoutPage() {
                         }
                         if (!/^\d{6}$/.test(pincode)) return toast.error('Invalid pincode');
                         if (!/^[6-9]\d{9}$/.test(phone)) return toast.error('Enter a valid 10-digit mobile number');
-                        setStep('Payment');
+                        setPendingPayment(null);
+                        void placeOrder('online');
                       }}
-                      className="btn-gold flex-1"
+                      disabled={placing}
+                      className="btn-gold flex-1 disabled:opacity-60"
                     >
-                      Continue to Payment →
+                      {placing || pendingPayment ? 'Opening secure payment…' : 'Continue to Payment →'}
                     </button>
                   </div>
+                  {pendingPayment && (
+                    <div className="hidden">
+                      <CashfreeCheckout
+                        key={pendingPayment.orderId}
+                        orderId={pendingPayment.orderId}
+                        phone={address.phone}
+                        isGuest={!user}
+                        initialGuestProof={pendingPayment.guestProof}
+                        onDismiss={() => setStep('Payment')}
+                        onComplete={() => {
+                          clearSelectedFromCart();
+                          router.push(`/confirmation?orderId=${encodeURIComponent(pendingPayment.orderId)}`);
+                        }}
+                      />
+                    </div>
+                  )}
                 </motion.div>
               )}
 
               {/* ── STEP 3: Payment ── */}
               {step === 'Payment' && (
                 <motion.div key="payment" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-                  {pendingPayment ? (
                     <>
-                      <h2 className="font-cinzel text-base font-semibold text-deep mb-4">Complete Your Payment</h2>
-                      <div className="bg-white border border-[var(--border)] p-6">
-                        <CashfreeCheckout
-                          orderId={pendingPayment.orderId}
-                          phone={address.phone}
-                          isGuest={!user}
-                          initialGuestProof={pendingPayment.guestProof}
-                          onComplete={() => router.push(`/confirmation?orderId=${encodeURIComponent(pendingPayment.orderId)}`)}
-                          onCancel={() => router.push(`/confirmation?orderId=${encodeURIComponent(pendingPayment.orderId)}`)}
-                        />
+                      <h2 className="font-cinzel text-base font-semibold text-deep mb-4">Payment</h2>
+
+                      {sub < COD_MINIMUM_ORDER_VALUE ? (
+                        <p className="mt-3 p-3 bg-gold/5 border border-gold/20 font-lato text-xs text-deep" role="status">
+                          Cash on Delivery is available for orders of ₹{COD_MINIMUM_ORDER_VALUE} or more.
+                        </p>
+                      ) : (
+                        <p className="mt-3 p-3 bg-gold/5 border border-gold/20 font-lato text-xs text-deep">
+                          Cash on Delivery orders include a ₹{COD_DELIVERY_CHARGE} delivery charge, added in the Cashfree payment window.
+                        </p>
+                      )}
+
+                      <div className="flex items-center gap-3 mt-4 p-3 bg-green-50 border border-green-200">
+                        <ShieldCheck size={16} className="text-green-600" />
+                        <span className="font-lato text-xs text-green-700">
+                          Cashfree securely offers UPI, card, net banking, Cash on Delivery and other payment methods.
+                        </span>
+                      </div>
+
+                      <div className="mt-4 p-3 bg-gold/5 border border-gold/20 font-lato text-xs text-deep">
+                        {couponData
+                          ? `Coupon ${couponData.code} is applied — ${couponData.message}`
+                          : 'Have a coupon code? Apply it below to save on your order.'}
+                      </div>
+                      <div className="mt-2">{couponSection}</div>
+
+                      <div className="flex items-center gap-3 mt-4 p-3 bg-green-50 border border-green-200">
+                        <ShieldCheck size={16} className="text-green-600" />
+                        <span className="font-lato text-xs text-green-700">
+                          Secure checkout powered by Cashfree. Your payment is verified before your order is confirmed.
+                        </span>
+                      </div>
+
+                      <div className="mt-5 bg-white border border-[var(--border)] p-6">
+                        <h3 className="font-cinzel text-sm font-semibold text-deep mb-3">Pay with Cashfree (UPI, Cards, Net Banking, Cash on Delivery)</h3>
+                        {pendingPayment ? (
+                          <CashfreeCheckout
+                            key={pendingPayment.orderId}
+                            orderId={pendingPayment.orderId}
+                            phone={address.phone}
+                            isGuest={!user}
+                            initialGuestProof={pendingPayment.guestProof}
+                            autoStart={false}
+                            onComplete={() => {
+                              clearSelectedFromCart();
+                              router.push(`/confirmation?orderId=${encodeURIComponent(pendingPayment.orderId)}`);
+                            }}
+                          />
+                        ) : (
+                          <button type="button" onClick={() => void placeOrder('online')} disabled={placing} className="btn-gold w-full disabled:opacity-60">
+                            {placing ? 'Opening secure payment…' : 'Pay now'}
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="flex gap-3 mt-5">
+                        <button onClick={() => setStep('Address')} className="btn-outline-gold flex-1">← Back</button>
                       </div>
                     </>
-                  ) : (
-                    <>
-                  <h2 className="font-cinzel text-base font-semibold text-deep mb-4">Payment Method</h2>
-                  <div className="bg-white border border-[var(--border)] p-6 space-y-3">
-                    {([
-                      { id: 'cod', label: 'Cash on Delivery', icon: Banknote },
-                      { id: 'online', label: 'Pay Online (UPI, Cards, Net Banking)', icon: Smartphone },
-                    ] as const).map((method) => {
-                      const Icon = method.icon;
-                      return (
-                        <label key={method.id} className={`flex items-center gap-3 p-3 border cursor-pointer transition-colors ${
-                          paymentMethod === method.id ? 'border-gold bg-gold/5' : 'border-[var(--border)] hover:border-gold/50'
-                        }`}>
-                          <input
-                            type="radio"
-                            name="payment"
-                            value={method.id}
-                            checked={paymentMethod === method.id}
-                            onChange={() => setPaymentMethod(method.id)}
-                            className="accent-gold"
-                          />
-                          <span className="text-gold-dark"><Icon size={18} aria-hidden="true" /></span>
-                          <span className="font-cinzel text-xs tracking-wider text-deep">{method.label}</span>
-                        </label>
-                      );
-                    })}
-                  </div>
-
-                  <div className="flex items-center gap-3 mt-4 p-3 bg-green-50 border border-green-200">
-                    <ShieldCheck size={16} className="text-green-600" />
-                    <span className="font-lato text-xs text-green-700">
-                      Secure checkout powered by Cashfree. Your payment is verified before your order is confirmed.
-                    </span>
-                  </div>
-
-                  <div className="flex gap-3 mt-5">
-                    <button onClick={() => setStep('Address')} className="btn-outline-gold flex-1">← Back</button>
-                    <button onClick={placeOrder} disabled={placing} className="btn-gold flex-1 disabled:opacity-60">
-                      {placing ? 'Placing Order...' : paymentMethod === 'cod' ? '🙏 Place Order' : '🔒 Pay Now'}
-                    </button>
-                  </div>
-                    </>
-                  )}
                 </motion.div>
               )}
             </AnimatePresence>
@@ -559,14 +657,15 @@ export default function CheckoutPage() {
               <div className="space-y-2 text-sm font-lato text-[var(--text-mid)] divide-y divide-[var(--border)]">
                 <div className="pb-2 space-y-1">
                   <div className="flex justify-between"><span>Subtotal</span><span>₹{summarySub.toLocaleString('en-IN')}</span></div>
-                  <div className="flex justify-between"><span>Delivery</span><span className={delivery === 0 ? 'text-green-600' : ''}>{delivery === 0 ? 'FREE' : `₹${delivery}`}</span></div>
-                  {discount > 0 && <div className="flex justify-between text-green-600"><span>Discount</span><span>-₹{discount}</span></div>}
+                  <div className="flex justify-between"><span>Delivery</span><span className={delivery === 0 ? 'text-green-600' : ''}>{delivery === 0 ? 'FREE' : `+₹${delivery}`}</span></div>
+                  {couponDiscount > 0 && <div className="flex justify-between text-green-600"><span>Coupon discount</span><span>-₹{couponDiscount}</span></div>}
+                  {prepaidDiscount > 0 && <div className="flex justify-between text-green-600"><span>Prepaid discount</span><span>-₹{prepaidDiscount}</span></div>}
                 </div>
                 <div className="pt-3 flex justify-between font-cinzel font-bold text-gold-dark">
                   <span>Total</span><span>₹{total.toLocaleString('en-IN')}</span>
                 </div>
               </div>
-              {FREE_DELIVERY_THRESHOLD > 0 && sub < FREE_DELIVERY_THRESHOLD && (
+              {paymentMethod === 'online' && FREE_DELIVERY_THRESHOLD > 0 && sub < FREE_DELIVERY_THRESHOLD && (
                 <div className="mt-4 p-3 bg-gold/5 border border-gold/20">
                   <div className="flex items-center gap-2 mb-1">
                     <Truck size={13} className="text-gold" />

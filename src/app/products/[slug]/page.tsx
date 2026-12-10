@@ -118,7 +118,7 @@ export default async function ProductPage({ params }: ProductPageProps) {
       : []),
   ];
   // Same default choice ProductDetail opens on, so the structured-data price matches the visible price.
-  const shownPricing = getVariantPricing(product, defaultVariant(product)?.label, product.colors?.[0]?.label);
+  const shownPricing = getVariantPricing(product, defaultVariant(product, product.colors?.[0]?.label)?.label, product.colors?.[0]?.label);
   const structuredData = {
     '@context': 'https://schema.org',
     '@type': 'Product',

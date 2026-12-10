@@ -64,10 +64,27 @@ export function getVariantPricing(product: PricedProduct, sizeLabel?: string, co
   };
 }
 
-/** First option that can actually be bought, so the page never opens on a sold-out variant. */
-export function defaultVariant(product: PricedProduct): ProductSize | undefined {
+/** Variants offered in a colour — a colour can limit its own sizes (e.g. one design only comes in 1–2). */
+export function sizesForColour(
+  product: { sizes?: ProductSize[]; colors?: Product['colors'] },
+  colorLabel?: string,
+): ProductSize[] {
   const sizes = product.sizes ?? [];
+  const allowed = colorLabel ? product.colors?.find((c) => c.label === colorLabel)?.sizes : undefined;
+  return allowed?.length ? sizes.filter((s) => allowed.includes(s.label)) : sizes;
+}
+
+/** First option that can actually be bought, so the page never opens on a sold-out variant. */
+export function defaultVariant(product: PricedProduct, colorLabel?: string): ProductSize | undefined {
+  const sizes = sizesForColour(product, colorLabel);
   return sizes.find((s) => variantStock(product, s) > 0) ?? sizes[0];
+}
+
+/** Keeps the current size when the colour offers it, otherwise moves to the colour's first buyable size. */
+export function sizeForColour(product: PricedProduct, colorLabel: string | undefined, currentSize: string): string {
+  const sizes = sizesForColour(product, colorLabel);
+  if (sizes.length === 0 || sizes.some((s) => s.label === currentSize)) return currentSize;
+  return defaultVariant(product, colorLabel)?.label ?? '';
 }
 
 /** Lowest price across all variants (for "From ₹X" on cards). */
@@ -76,9 +93,12 @@ export function lowestPricing(product: PricedProduct): VariantPricing & { hasRan
   const colours = product.colors ?? [];
   const colourPriced = colours.some((c) => typeof c.price === 'number' && c.price > 0);
   if (sizes.length === 0 && !colourPriced) return { ...getVariantPricing(product), hasRange: false };
-  const sizeLabels = sizes.length ? sizes.map((s) => s.label) : [undefined];
+  const labelsFor = (c?: string) => {
+    const allowed = sizesForColour(product, c);
+    return allowed.length ? allowed.map((s) => s.label) : [undefined];
+  };
   const colourLabels = colourPriced ? colours.map((c) => c.label) : [undefined];
-  const all = sizeLabels.flatMap((s) => colourLabels.map((c) => getVariantPricing(product, s, c)));
+  const all = colourLabels.flatMap((c) => labelsFor(c).map((s) => getVariantPricing(product, s, c)));
   const lowest = all.reduce((a, b) => (b.price < a.price ? b : a));
   return { ...lowest, hasRange: new Set(all.map((p) => p.price)).size > 1 };
 }
@@ -88,6 +108,9 @@ export const formatINR = (amount: number) => `₹${Math.round(amount).toLocaleSt
 /** Used only when Site Settings leaves the delivery fields empty. */
 export const DEFAULT_FREE_DELIVERY_THRESHOLD = 399;
 export const DEFAULT_DELIVERY_CHARGE = 99;
+export const COD_MINIMUM_ORDER_VALUE = 200;
+export const COD_DELIVERY_CHARGE = 60;
+export const PREPAID_DISCOUNT = 0;
 
 export type DeliverySettings = { freeDeliveryThreshold?: number | null; deliveryCharge?: number | null } | null | undefined;
 
@@ -105,12 +128,30 @@ export function deliveryPolicy(settings: DeliverySettings) {
 /**
  * Single source of truth for an order's delivery charge and payable total, used by the checkout
  * summary, the cart and the order API, so what the shopper sees is exactly what is charged.
- * Free delivery is decided on the item subtotal (before any coupon).
+ * COD uses a fixed delivery charge; prepaid orders receive a discount. Free delivery is decided
+ * on the item subtotal (before any coupon).
  */
-export function orderTotals(subtotal: number, discount: number, settings: DeliverySettings) {
+export function orderTotals(
+  subtotal: number,
+  discount: number,
+  settings: DeliverySettings,
+  paymentMethod?: 'cod' | 'online',
+) {
   const { freeDeliveryThreshold, deliveryCharge: charge } = deliveryPolicy(settings);
   const sub = Math.max(0, Math.round(subtotal));
-  const off = Math.min(Math.max(0, Math.round(discount)), sub);
-  const deliveryCharge = sub >= freeDeliveryThreshold ? 0 : charge;
-  return { subtotal: sub, discount: off, deliveryCharge, freeDeliveryThreshold, total: sub + deliveryCharge - off };
+  const couponDiscount = Math.min(Math.max(0, Math.round(discount)), sub);
+  const prepaidDiscount =
+    paymentMethod === 'online' ? Math.min(PREPAID_DISCOUNT, sub - couponDiscount) : 0;
+  const totalDiscount = couponDiscount + prepaidDiscount;
+  const deliveryCharge =
+    paymentMethod === 'cod' ? COD_DELIVERY_CHARGE : sub >= freeDeliveryThreshold ? 0 : charge;
+  return {
+    subtotal: sub,
+    discount: totalDiscount,
+    couponDiscount,
+    prepaidDiscount,
+    deliveryCharge,
+    freeDeliveryThreshold,
+    total: sub + deliveryCharge - totalDiscount,
+  };
 }
