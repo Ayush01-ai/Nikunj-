@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url';
 
 const SKIP_ROUTES = new Set(['/_not-found', '/_global-error']);
 const MAX_HEADER_RULES = 90; // Cloudflare allows 100 rules per _headers file
+const NOT_FOUND_ASSET = '_not-found.html'; // keep in sync with NOT_FOUND_ASSET_PATH in cloudflare/route-guard.mjs
 
 /** Maps a route to its asset file, e.g. `/` → `index.html`, `/collections/x` → `collections/x.html`. */
 export function routeToAssetPath(route) {
@@ -94,7 +95,15 @@ export function run(root = process.cwd(), log = console.log) {
     copied.push(route);
   }
 
-  const headers = buildHeadersFile(copied, routesManifest);
+  // The Worker's route guard (cloudflare/route-guard.mjs) returns this page for unknown URLs.
+  const notFoundSource = path.join(appDir, '_not-found.html');
+  const headerRoutes = [...copied];
+  if (fs.existsSync(notFoundSource)) {
+    fs.copyFileSync(notFoundSource, path.join(assetsDir, NOT_FOUND_ASSET));
+    headerRoutes.push(`/${NOT_FOUND_ASSET}`);
+  }
+
+  const headers = buildHeadersFile(headerRoutes, routesManifest);
   if (headers) {
     const headersPath = path.join(assetsDir, '_headers');
     const existing = fs.existsSync(headersPath) ? fs.readFileSync(headersPath, 'utf8') : '';

@@ -64,6 +64,7 @@ describe('static-html-assets', () => {
     fs.writeFileSync(path.join(app, 'robots.txt.body'), 'User-agent: *');
     fs.writeFileSync(path.join(app, 'contact.html'), '<h1>contact</h1>');
     fs.writeFileSync(path.join(tmp, 'public', 'contact.html'), 'custom');
+    fs.writeFileSync(path.join(app, '_not-found.html'), '<h1>not found</h1>');
     fs.writeFileSync(
       path.join(tmp, '.next', 'prerender-manifest.json'),
       JSON.stringify({ routes: { '/': page, '/collections/poshak': page, '/robots.txt': page, '/contact': page, '/gone': page } }),
@@ -83,5 +84,7 @@ describe('static-html-assets', () => {
     const headers = fs.readFileSync(path.join(assets, '_headers'), 'utf8');
     expect(headers.match(/# static-html-assets/g)).toHaveLength(1);
     expect(headers).toContain('/collections/poshak\n  X-Content-Type-Options: nosniff');
+    expect(fs.readFileSync(path.join(assets, '_not-found.html'), 'utf8')).toBe('<h1>not found</h1>');
+    expect(headers).toContain("/_not-found.html\n  X-Content-Type-Options: nosniff\n  Content-Security-Policy: default-src 'self'");
   });
 });
